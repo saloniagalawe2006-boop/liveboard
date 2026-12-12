@@ -1,10 +1,30 @@
 import { useState, type FormEvent } from 'react';
-import { COLUMNS, type Card } from './types';
+import {
+  DndContext,
+  DragOverlay,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import { COLUMNS, type Card, type ColumnId } from './types';
+import Column from './components/Column';
+import CardItem from './components/CardItem';
 import './App.css';
 
 function App() {
   const [cards, setCards] = useState<Card[]>([]);
   const [title, setTitle] = useState('');
+  const [activeId, setActiveId] = useState<string | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor)
+  );
+
+  const activeCard = cards.find((c) => c.id === activeId) ?? null;
 
   function addCard(e: FormEvent) {
     e.preventDefault();
@@ -19,19 +39,27 @@ function App() {
     setTitle('');
   }
 
-  function moveCard(id: string, direction: -1 | 1) {
-    setCards(
-      cards.map((card) => {
-        if (card.id !== id) return card;
-        const index = COLUMNS.findIndex((c) => c.id === card.columnId);
-        const next = COLUMNS[index + direction];
-        return next ? { ...card, columnId: next.id } : card;
-      })
-    );
-  }
-
   function deleteCard(id: string) {
     setCards(cards.filter((card) => card.id !== id));
+  }
+
+  function handleDragStart(event: DragStartEvent) {
+    setActiveId(String(event.active.id));
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    setActiveId(null);
+    const { active, over } = event;
+    if (!over) return;
+
+    const newColumn = over.id as ColumnId;
+    setCards(
+      cards.map((card) =>
+        card.id === active.id && card.columnId !== newColumn
+          ? { ...card, columnId: newColumn, order: Date.now() }
+          : card
+      )
+    );
   }
 
   return (
@@ -48,32 +76,41 @@ function App() {
         <button type="submit">Add</button>
       </form>
 
-      <div className="board">
-        {COLUMNS.map((column) => {
-          const columnCards = cards
-            .filter((card) => card.columnId === column.id)
-            .sort((a, b) => a.order - b.order);
+      <DndContext
+        sensors={sensors}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        onDragCancel={() => setActiveId(null)}
+      >
+        <div className="board">
+          {COLUMNS.map((column) => {
+            const columnCards = cards
+              .filter((card) => card.columnId === column.id)
+              .sort((a, b) => a.order - b.order);
 
-          return (
-            <section key={column.id} className="column">
-              <h2>
-                {column.title} <span className="count">{columnCards.length}</span>
-              </h2>
+            return (
+              <Column
+                key={column.id}
+                id={column.id}
+                title={column.title}
+                count={columnCards.length}
+              >
+                {columnCards.map((card) => (
+                  <CardItem key={card.id} card={card} onDelete={deleteCard} />
+                ))}
+              </Column>
+            );
+          })}
+        </div>
 
-              {columnCards.map((card) => (
-                <div key={card.id} className="card">
-                  <p>{card.title}</p>
-                  <div className="card-actions">
-                    <button onClick={() => moveCard(card.id, -1)} aria-label="Move left">◀</button>
-                    <button onClick={() => moveCard(card.id, 1)} aria-label="Move right">▶</button>
-                    <button onClick={() => deleteCard(card.id)} aria-label="Delete card">🗑️</button>
-                  </div>
-                </div>
-              ))}
-            </section>
-          );
-        })}
-      </div>
+        <DragOverlay>
+          {activeCard ? (
+            <div className="card overlay">
+              <p>{activeCard.title}</p>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
     </div>
   );
 }
