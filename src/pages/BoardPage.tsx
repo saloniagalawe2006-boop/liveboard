@@ -23,6 +23,7 @@ import {
 import { db } from '../firebase';
 import { useAuth } from '../AuthContext';
 import { COLUMNS, type Card, type ColumnId } from '../types';
+import { orderBetween } from '../order';
 import Column from '../components/Column';
 import CardItem from '../components/CardItem';
 
@@ -64,7 +65,11 @@ function BoardPage() {
                 const t = String(snap.data().title ?? 'Untitled');
                 setBoardTitle(t);
                 setStatus('ready');
-                await setDoc(doc(db, 'users', myId, 'boards', id), { title: t }, { merge: true });
+                await setDoc(
+                    doc(db, 'users', myId, 'boards', id),
+                    { title: t },
+                    { merge: true }
+                );
             } catch (err) {
                 console.error(err);
                 if (!cancelled) setError('Could not open this board.');
@@ -101,10 +106,15 @@ function BoardPage() {
         if (!text || !boardId || !uid) return;
         setTitle('');
         try {
+            const last = cards
+                .filter((c) => c.columnId === 'todo')
+                .sort((a, b) => a.order - b.order)
+                .at(-1);
+
             await addDoc(collection(db, 'boards', boardId, 'cards'), {
                 title: text,
                 columnId: 'todo',
-                order: Date.now(),
+                order: orderBetween(last, undefined),
                 createdBy: uid,
             });
         } catch (err) {
@@ -132,14 +142,56 @@ function BoardPage() {
         const { active, over } = event;
         if (!over || !boardId) return;
 
-        const newColumn = over.id as ColumnId;
         const card = cards.find((c) => c.id === active.id);
-        if (!card || card.columnId === newColumn) return;
+        if (!card) return;
+
+        const overId = String(over.id);
+        const overCard = cards.find((c) => c.id === overId);
+
+        // Kahan gira: kisi card pe, ya khaali column pe
+        const targetColumn: ColumnId = overCard
+            ? overCard.columnId
+            : (overId as ColumnId);
+
+        // Target column ke cards (moved card ke bina), order se
+        const siblings = cards
+            .filter((c) => c.columnId === targetColumn && c.id !== card.id)
+            .sort((a, b) => a.order - b.order);
+
+        let before: Card | undefined;
+        let after: Card | undefined;
+
+        if (overCard && overCard.id !== card.id) {
+            const i = siblings.findIndex((c) => c.id === overCard.id);
+            const fullList = cards
+                .filter((c) => c.columnId === targetColumn)
+                .sort((a, b) => a.order - b.order);
+            const oldIndex = fullList.findIndex((c) => c.id === card.id);
+            const overIndexInFull = fullList.findIndex((c) => c.id === overCard.id);
+
+            // Same column mein neeche khinchne par over card ke BAAD, upar khinchne par pehle
+            const movingDown =
+                card.columnId === targetColumn && oldIndex < overIndexInFull;
+            if (movingDown) {
+                before = siblings[i];
+                after = siblings[i + 1];
+            } else {
+                before = siblings[i - 1];
+                after = siblings[i];
+            }
+        } else {
+            // Khaali jagah ya column pe: sabse neeche
+            before = siblings.at(-1);
+            after = undefined;
+        }
+
+        const newOrder = orderBetween(before, after);
+        if (card.columnId === targetColumn && card.order === newOrder) return;
 
         try {
             await updateDoc(doc(db, 'boards', boardId, 'cards', card.id), {
-                columnId: newColumn,
-                order: Date.now(),
+                columnId: targetColumn,
+                order: newOrder,
             });
         } catch (err) {
             console.error(err);
@@ -170,7 +222,9 @@ function BoardPage() {
                     <Link to="/">← My boards</Link>
                     <h1>{boardTitle}</h1>
                 </div>
-                <button onClick={copyLink}>{copied ? 'Link copied ✅' : '🔗 Share link'}</button>
+                <button onClick={copyLink}>
+                    {copied ? 'Link copied ✅' : '🔗 Share link'}
+                </button>
             </div>
 
             {error && <p className="error">{error}</p>}
@@ -182,7 +236,9 @@ function BoardPage() {
                     placeholder="New task..."
                     maxLength={80}
                 />
-                <button type="submit" className="primary">Add</button>
+                <button type="submit" className="primary">
+                    Add
+                </button>
             </form>
 
             <DndContext
@@ -203,6 +259,7 @@ function BoardPage() {
                                 id={column.id}
                                 title={column.title}
                                 count={columnCards.length}
+                                cardIds={columnCards.map((c) => c.id)}
                             >
                                 {columnCards.map((card) => (
                                     <CardItem key={card.id} card={card} onDelete={deleteCard} />

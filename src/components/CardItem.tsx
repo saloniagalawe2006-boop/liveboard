@@ -1,4 +1,5 @@
-import { useDraggable } from '@dnd-kit/core';
+import { useSortable } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import type { Card } from '../types';
 
 type Props = {
@@ -7,13 +8,18 @@ type Props = {
 };
 
 function CardItem({ card, onDelete }: Props) {
-    const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-        id: card.id,
-    });
+    const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
+        useSortable({ id: card.id });
+
+    const style = {
+        transform: CSS.Transform.toString(transform),
+        transition,
+    };
 
     return (
         <div
             ref={setNodeRef}
+            style={style}
             className={isDragging ? 'card dragging' : 'card'}
             {...attributes}
             {...listeners}
